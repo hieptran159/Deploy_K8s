@@ -24,6 +24,8 @@ spec:
     spec:
       imagePullSecrets:
         - name: ghcr
+      # Rút pod êm: chờ endpoint bị gỡ khỏi Service rồi mới cho nginx thoát mềm.
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 101            # user "nginx" trong image nginx:stable-alpine
@@ -67,6 +69,10 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5; nginx -s quit"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

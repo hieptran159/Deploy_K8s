@@ -21,14 +21,14 @@ Trạng thái từng hạng mục để đưa hệ thống lên mức production
 | TLS/HTTPS (cert-manager) | 🟡 | `k8s/platform/cluster-issuer.example.yaml` + toggle trong `k8s/ingress.yaml` + rebuild FE `https://` |
 | Secret không để plaintext (SealedSecrets) | 🟡 | `k8s/seal-secrets.sh` — cài controller, chạy script, sửa `kustomization.yaml` |
 | etcd encryption-at-rest | ⚙️ | `EncryptionConfiguration` trên API server |
-| Pod Security Admission (enforce `restricted`) | 🟡 | thêm label vào `k8s/namespace.yaml`: `pod-security.kubernetes.io/enforce: restricted` sau khi xác nhận pod chạy được |
+| Pod Security Admission — `warn`+`audit`=`restricted` | ✅ | `k8s/namespace.yaml` (chưa CHẶN). Đổi sang `enforce` sau khi deploy sạch (dưới) |
 | Quét image (Trivy) + ký (cosign) + admission (Kyverno/Gatekeeper) | ⚙️ | pipeline CI + policy controller |
 | Rotate `JWT_SECRET` / mật khẩu DB khỏi giá trị mặc định commit trong `social/` | 🔴/⚙️ | `secrets.env` đặt giá trị mới; defaults trong `application.properties` chỉ là fallback |
 | Rate-limit / WAF ở ingress | 🟡 | annotation `nginx.ingress.kubernetes.io/limit-rps`, ModSecurity add-on |
 
-**Bật Pod Security `restricted`** (sau khi deploy chạy ổn, xác nhận không pod nào vi phạm):
+**Chuyển Pod Security sang CHẶN** (sau khi deploy sạch — `kubectl get events -n forum | grep -i
+PodSecurity` không có cảnh báo): thêm vào `k8s/namespace.yaml` `metadata.labels`:
 ```yaml
-# k8s/namespace.yaml -> metadata.labels
 pod-security.kubernetes.io/enforce: restricted
 pod-security.kubernetes.io/enforce-version: latest
 ```
@@ -70,7 +70,7 @@ pod-security.kubernetes.io/enforce-version: latest
 | Cảnh báo: crashloop, pod not ready, PVC đầy, backup fail/missing, cert sắp hết hạn, MySQL down | 🟡 | `k8s/platform/monitoring/prometheusrule.yaml` |
 | **Metrics ứng dụng** (JVM, HTTP, DB pool) | 🟡 | `social/` ĐÃ có `micrometer-registry-prometheus` → `:8090/actuator/prometheus`. Apply `k8s/platform/monitoring/servicemonitor.yaml` (cần Prometheus Operator) |
 | Log tập trung (Loki / ELK) | ⚙️ | helm `loki-stack` / `promtail`; app đã log ra stdout nên chỉ cần thu |
-| Tracing (OpenTelemetry) | 🔴 | agent + cấu hình trong `social/` |
+| Tracing (OpenTelemetry) | 🔴 | `social/`: thêm `micrometer-tracing-bridge-otel` + `opentelemetry-exporter-otlp`, đặt `management.otlp.tracing.endpoint` = collector. (Chưa thêm — dependency nằm im nếu không có collector; làm khi dựng Tempo/Jaeger.) |
 | Dashboard Grafana cho namespace forum | ⚙️ | import sau khi có Prometheus |
 
 ---
@@ -84,7 +84,8 @@ pod-security.kubernetes.io/enforce-version: latest
 | Staging / canary | ⚙️ | overlay `k8s/overlays/staging` + Argo Rollouts |
 | Resource requests/limits | ✅ | đã đặt cho mọi container (backend không giới hạn CPU cứng thấp — tránh throttle JVM, limit 2) |
 | HPA cho backend | ✅ (overlay) | `k8s/overlays/ha/backend-hpa.yaml` (3→8, CPU 70%, cần metrics-server) |
-| HPA cho frontend | 🟡 | `kubectl -n forum autoscale deploy/frontend --min=2 --max=6 --cpu-percent=70` (cần metrics-server) |
+| HPA cho frontend | ✅ | `k8s/frontend/hpa.yaml` (2→6, CPU 75%; nằm im nếu chưa có metrics-server) |
+| Rút pod êm (graceful drain) | ✅ | backend `server.shutdown=graceful`; frontend `preStop: sleep 5; nginx -s quit` |
 | Cluster autoscaler | ⚙️ | tuỳ nhà cung cấp node |
 | Runbook sự cố | ✅ | `k8s/RUNBOOK.md` (P1–P12 + Phụ lục B) |
 

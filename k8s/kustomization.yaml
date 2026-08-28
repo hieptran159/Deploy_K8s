@@ -20,6 +20,7 @@ resources:
   - frontend/deployment.yaml
   - frontend/service.yaml
   - frontend/pdb.yaml
+  - frontend/hpa.yaml
   - ingress.yaml
 
 # Secret "forum-secrets" sinh từ k8s/secrets.env (bạn tự tạo từ secrets.env.example).

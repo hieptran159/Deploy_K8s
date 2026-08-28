@@ -4,3 +4,10 @@ metadata:
   name: forum
   labels:
     app.kubernetes.io/part-of: forum
+    # Pod Security Standards: cảnh báo + ghi audit ở mức "restricted" (chưa CHẶN).
+    # Deploy sạch, xác nhận không pod nào vi phạm -> đổi 2 dòng "warn"/"audit" thành
+    # "enforce" (giữ hoặc bỏ warn/audit tuỳ ý). Xem k8s/PRODUCTION.md mục 1.
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
