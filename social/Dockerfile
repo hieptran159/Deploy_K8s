@@ -1,5 +1,5 @@
 # ---- build: cần JDK để biên dịch ----
-FROM eclipse-temurin:17-jdk-jammy AS build
+FROM eclipse-temurin:25-jdk-jammy AS build
 WORKDIR /workspace/app
 
 # Lớp phụ thuộc riêng để cache: đổi src không phải tải lại Maven deps
@@ -12,7 +12,7 @@ COPY src src
 RUN ./mvnw -q -B -DskipTests clean package
 
 # ---- runtime: JRE (nhẹ hơn JDK ~150MB), chạy non-root ----
-FROM eclipse-temurin:17-jre-jammy
+FROM eclipse-temurin:25-jre-jammy
 WORKDIR /app
 
 # user "app" uid 1000 — khớp securityContext.runAsUser trong k8s; /app/uploads owned 1000
