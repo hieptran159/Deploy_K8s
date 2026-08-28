@@ -23,6 +23,8 @@ spec:
         app.kubernetes.io/component: backend
     spec:
       priorityClassName: forum-high
+      # Tắt máy êm: Spring xử nốt request (server.shutdown=graceful, 25s) trong khoảng này.
+      terminationGracePeriodSeconds: 40
       # Bỏ dòng imagePullSecrets nếu package GHCR để public. Secret tạo ở bước bootstrap:
       #   kubectl -n forum create secret docker-registry ghcr ...
       imagePullSecrets:
@@ -62,6 +64,8 @@ spec:
               containerPort: 8081
             - name: socket
               containerPort: 8082
+            - name: mgmt          # Actuator (health probes + /actuator/prometheus) — KHÔNG expose qua Ingress
+              containerPort: 8090
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -98,18 +102,24 @@ spec:
               mountPath: /app/uploads
             - name: tmp
               mountPath: /tmp
+          # startupProbe che khoảng khởi động chậm (Flyway + ddl-auto): tối đa 30*5 = 150s.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: mgmt
+            periodSeconds: 5
+            failureThreshold: 30
           readinessProbe:
             httpGet:
-              path: /api-docs
-              port: http
-            initialDelaySeconds: 30
+              path: /actuator/health/readiness    # readinessState + kết nối DB
+              port: mgmt
             periodSeconds: 10
             timeoutSeconds: 5
-            failureThreshold: 18
+            failureThreshold: 3
           livenessProbe:
-            tcpSocket:
-              port: http
-            initialDelaySeconds: 90
+            httpGet:
+              path: /actuator/health/liveness
+              port: mgmt
             periodSeconds: 20
             failureThreshold: 6
           resources:

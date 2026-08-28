@@ -1,0 +1,6 @@
+# Ảnh upload dùng chung cho nhiều pod backend -> ReadWriteMany (Longhorn RWX qua share-manager).
+# accessModes của PVC là BẤT BIẾN sau khi tạo: patch này chỉ có tác dụng khi cài MỚI.
+# Cụm đang chạy: xoá PVC backend-uploads (sao lưu ảnh trước!) rồi apply lại overlay.
+- op: replace
+  path: /spec/accessModes/0
+  value: ReadWriteMany

@@ -288,7 +288,8 @@ kubectl -n forum get pods -w
 Thứ tự bình thường:
 1. `mysql-0` → `Running` `1/1` (readiness sau ~20-40s).
 2. `backend-*` initContainer `wait-for-mysql` chạy → container `backend` khởi động.
-3. `backend-*` → `Running` `1/1` (readiness `/api-docs` sau ~40-90s: Flyway + `ddl-auto` dựng bảng).
+3. `backend-*` → `Running` `1/1` — `startupProbe` rồi `readinessProbe` gọi
+   `:8090/actuator/health/readiness` (readinessState + DB). ~40-90s: Flyway + `ddl-auto` dựng bảng.
 4. `frontend-*` ×2 → `Running` `1/1`, trên 2 node khác nhau.
 
 ```bash
@@ -534,7 +535,7 @@ kubectl -n forum rollout status deploy/backend
 | **PVC `Pending`** mãi | `storageClassName` không khớp (`kubectl get sc`), hoặc Longhorn chưa Ready (P2). `kubectl -n forum describe pvc <tên>` xem Events. |
 | **Pod `ImagePullBackOff`** | Sai tên image / chưa push / package Private mà thiếu secret. `kubectl -n forum describe pod <pod>`. Sửa: tạo lại secret `ghcr` (P6.2) hoặc để package Public. |
 | **`backend` CrashLoopBackOff** | Sai thông tin DB. `kubectl -n forum logs deploy/backend --previous`. Kiểm tra `secrets.env` `MYSQL_ROOT_PASSWORD` == mật khẩu MySQL đang chạy; `MYSQL_HOST=mysql` trong configmap. Nếu vừa đổi mật khẩu sau khi PVC đã tạo → xem lưu ý trong README. |
-| **`backend` không `Ready`** dù `Running` | readiness `/api-docs` chưa 200. Chờ thêm (Flyway/ddl-auto). Nếu > 5 phút: `kubectl -n forum logs deploy/backend` tìm exception (thường là DB). |
+| **`backend` không `Ready`** dù `Running` | `:8090/actuator/health/readiness` != UP (thường DB chưa tới — `db` nằm trong nhóm readiness). Xem chi tiết: `kubectl -n forum port-forward deploy/backend 8090:8090` rồi `curl localhost:8090/actuator/health`. Log: `kubectl -n forum logs deploy/backend`. |
 | **ingress `EXTERNAL-IP <pending>`** | MetalLB: (a) pool sai subnet so với node → sửa `k8s/platform/metallb-pool.yaml`; (b) `speaker` không chạy (`kubectl -n metallb-system get pods`); (c) kube-proxy `ipvs` mà chưa bật `strictARP` (P1.2). |
 | **`curl http://198.18.1.240` không phản hồi** | IP chưa được quảng bá ra LAN (ARP). Kiểm tra máy test cùng L2; `kubectl -n metallb-system logs -l component=speaker`. |
 | **404 cho mọi hostname** | `ingressClassName` không khớp controller. `kubectl get ingressclass` (phải có `nginx` default). `kubectl -n forum describe ingress forum`. |

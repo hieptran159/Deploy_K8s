@@ -17,3 +17,6 @@ spec:
     - name: socket
       port: 8082
       targetPort: socket
+    - name: mgmt          # Actuator — chỉ dùng nội bộ (ServiceMonitor scrape /actuator/prometheus)
+      port: 8090
+      targetPort: mgmt

@@ -63,7 +63,7 @@ Compose vẫn dùng được, không bị đụng tới ([`../DEPLOY.md`](../DEP
 | block `environment` backend | `ConfigMap/backend-config` (thường) + `Secret/forum-secrets` (bí mật) |
 | publish cổng ra host | `Ingress/forum` 3 hostname → LoadBalancer (MetalLB) → ingress-nginx |
 | `db.sql` mount initdb | *bỏ* — backend `JPA_DDL_AUTO=update` tự dựng schema trên DB trống |
-| healthcheck + `depends_on` | `initContainer` chờ TCP + `readinessProbe` / `livenessProbe` |
+| healthcheck + `depends_on` | `initContainer` chờ TCP + `startup`/`readiness`/`liveness` probe → `:8090/actuator/health/*` (Actuator, cổng quản trị riêng) |
 
 ---
 
@@ -290,17 +290,23 @@ kubectl -n forum cp "${POD#pod/}":/app/uploads ./backup/uploads
 
 ---
 
-## Phần H — Lộ trình HA đầy đủ (chưa làm trong đợt này)
+## Phần H — HA đầy đủ
 
-1. **Backend nhiều replica** — cần sửa ở repo `social/`:
-   - `RateLimitFilter`: bộ đếm sang **Redis** (hiện in-memory, mỗi pod đếm riêng).
-   - netty-socketio: **Redis store/pub-sub** (`RedissonStoreFactory`) để chat/presence đồng bộ giữa pod.
-   - `uploads`: sang **S3/MinIO** (hoặc PVC **ReadWriteMany**).
-   Xong: `replicas: 2+`, bỏ `strategy: Recreate`, thêm PDB + HPA + `topologySpreadConstraints` cho backend.
+1. **Backend nhiều replica** — code `social/` ĐÃ hỗ trợ (opt-in):
+   - `RateLimitStore` redis (`RATELIMIT_BACKEND=redis`) — bộ đếm dùng chung, fail-open khi Redis lỗi.
+   - netty-socketio `RedissonStoreFactory` + `PresenceRegistry` redis (`SOCKET_STORE=redisson`).
+   - `uploads`: PVC **ReadWriteMany** (Longhorn share-manager).
+   → Overlay **`k8s/overlays/ha/`**: Redis + backend 3 replica + RollingUpdate + PDB + HPA +
+   topologySpread. **Load-test staging trước** (đường Redis/redisson mới ở mức compile + unit test).
+   ```bash
+   kubectl apply -k k8s/overlays/ha/
+   ```
 2. **MySQL HA**: Bitnami chart (primary + replica) hoặc **MySQL Operator** (InnoDB Cluster, tự failover). Đổi `MYSQL_HOST`.
 3. **Migration schema bằng Job** `pre-upgrade` + `spring.flyway.enabled=false` ở pod app
    (xem `../social/src/main/resources/db/migration/README.md`).
-4. **NetworkPolicy** khoá lưu lượng trong namespace; **kube-prometheus-stack** cho giám sát.
+4. **Observability**: `kube-prometheus-stack` + `k8s/platform/monitoring/{prometheusrule,servicemonitor}.yaml`.
+
+Xem checklist đầy đủ + thứ tự: [`PRODUCTION.md`](PRODUCTION.md).
 
 ---
 

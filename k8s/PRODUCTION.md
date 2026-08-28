@@ -42,10 +42,10 @@ pod-security.kubernetes.io/enforce-version: latest
 | Frontend nhiều replica + antiAffinity + PDB | ✅ | `k8s/frontend/` |
 | Longhorn 3 bản sao (dữ liệu sống sót mất 1 node) | ✅ | StorageClass `longhorn` |
 | ingress-nginx 2 replica + MetalLB L2 failover | ✅ | `k8s/README.md` Phần A3 |
-| **Backend nhiều replica** | 🔴 | cần: Redis cho `RateLimitFilter`; `RedissonStoreFactory` cho netty-socketio; S3/MinIO (hoặc PVC RWX) cho `uploads`. Xong 3 việc → `replicas≥2`, bỏ `strategy: Recreate`, thêm PDB + HPA + `topologySpreadConstraints` |
+| **Backend nhiều replica** | 🟡 | Code ĐÃ xong (opt-in): `RateLimitStore` redis (`RATELIMIT_BACKEND=redis`), netty-socketio `RedissonStoreFactory` + `PresenceRegistry` redis (`SOCKET_STORE=redisson`). Overlay `k8s/overlays/ha/` = Redis + backend 3 replica + RollingUpdate + PDB + HPA + topologySpread + PVC ảnh RWX. **Cần load-test staging** trước khi bật (đường Redis/redisson mới ở mức compile + 72 unit test) |
 | **MySQL HA (auto-failover)** | 🟡 | MySQL Operator (InnoDB Cluster) hoặc Bitnami primary-replica; đổi `MYSQL_HOST` trong `backend-config` |
-| Graceful shutdown backend | 🔴 | thêm `server.shutdown=graceful` + `spring.lifecycle.timeout-per-shutdown-phase=20s` vào `application.properties`; đặt `terminationGracePeriodSeconds: 30` ở Deployment |
-| Health probe chuẩn (Actuator) | 🔴 | thêm `spring-boot-starter-actuator` → probe `/actuator/health/{readiness,liveness}` thay cho `/api-docs` + TCP |
+| Graceful shutdown backend | ✅ | `social/`: `server.shutdown=graceful` + `timeout-per-shutdown-phase=25s`; `k8s/backend/deployment.yaml`: `terminationGracePeriodSeconds: 40` |
+| Health probe chuẩn (Actuator) | ✅ | `social/`: `spring-boot-starter-actuator`, management port **8090** (không expose Ingress); `k8s/backend`: startup/readiness/liveness → `/actuator/health/{readiness,liveness}` |
 
 ---
 
@@ -68,7 +68,7 @@ pod-security.kubernetes.io/enforce-version: latest
 |---|---|---|
 | Metrics cụm/node/pod + Alertmanager | 🟡 | helm `kube-prometheus-stack` (doc trong `prometheusrule.yaml`) |
 | Cảnh báo: crashloop, pod not ready, PVC đầy, backup fail/missing, cert sắp hết hạn, MySQL down | 🟡 | `k8s/platform/monitoring/prometheusrule.yaml` |
-| **Metrics ứng dụng** (JVM, HTTP, socket, DB pool) | 🔴 | cần Actuator + Micrometer + `ServiceMonitor` trong `social/` |
+| **Metrics ứng dụng** (JVM, HTTP, DB pool) | 🟡 | `social/` ĐÃ có `micrometer-registry-prometheus` → `:8090/actuator/prometheus`. Apply `k8s/platform/monitoring/servicemonitor.yaml` (cần Prometheus Operator) |
 | Log tập trung (Loki / ELK) | ⚙️ | helm `loki-stack` / `promtail`; app đã log ra stdout nên chỉ cần thu |
 | Tracing (OpenTelemetry) | 🔴 | agent + cấu hình trong `social/` |
 | Dashboard Grafana cho namespace forum | ⚙️ | import sau khi có Prometheus |
@@ -83,6 +83,7 @@ pod-security.kubernetes.io/enforce-version: latest
 | Schema migration bằng Job (bỏ `ddl-auto`) | 🔴 | lộ trình trong `social/src/main/resources/db/migration/README.md`; Job `pre-sync` + `FLYWAY_ENABLED=false` ở pod app |
 | Staging / canary | ⚙️ | overlay `k8s/overlays/staging` + Argo Rollouts |
 | Resource requests/limits | ✅ | đã đặt cho mọi container (backend không giới hạn CPU cứng thấp — tránh throttle JVM, limit 2) |
+| HPA cho backend | ✅ (overlay) | `k8s/overlays/ha/backend-hpa.yaml` (3→8, CPU 70%, cần metrics-server) |
 | HPA cho frontend | 🟡 | `kubectl -n forum autoscale deploy/frontend --min=2 --max=6 --cpu-percent=70` (cần metrics-server) |
 | Cluster autoscaler | ⚙️ | tuỳ nhà cung cấp node |
 | Runbook sự cố | ✅ | `k8s/RUNBOOK.md` (P1–P12 + Phụ lục B) |
@@ -95,8 +96,12 @@ pod-security.kubernetes.io/enforce-version: latest
 2. **HTTPS** — cài cert-manager, tạo Issuer (`k8s/platform/cluster-issuer.example.yaml`), rebuild FE `https://`, bật `spec.tls` trong Ingress.
 3. **SealedSecrets** — `k8s/seal-secrets.sh`, bỏ `secretGenerator`.
 4. **Backup off-site** — tạo secret S3, apply `backup-offsite.example.yaml` + `longhorn-backuptarget.example.yaml`; chạy thử restore.
-5. **Observability** — `kube-prometheus-stack` + `prometheusrule.yaml`; nối Alertmanager tới kênh trực.
+5. **Observability** — `kube-prometheus-stack` + `prometheusrule.yaml` + `servicemonitor.yaml`; nối Alertmanager tới kênh trực.
 6. **Pod Security `restricted`** trên namespace.
-7. Rồi mới tới **HA backend** (Redis + object storage ở `social/`) và **MySQL HA**.
+7. **HA backend** — build lại image backend (đã có code), dựng staging, `kubectl apply -k k8s/overlays/ha/`,
+   load-test (đăng nhập dồn dập để kiểm rate-limit dùng chung; 2 client trên 2 pod khác nhau chat +
+   presence realtime). Xanh thì mới lên prod.
+8. **MySQL HA** — MySQL Operator / Bitnami; đổi `MYSQL_HOST`.
 
-Mục 1–6 làm được ngay với repo này + thao tác cụm. Mục 7 cần thay đổi mã nguồn `social/`.
+Mục 1–6 làm được ngay với repo này + thao tác cụm. Mục 7 dùng `k8s/overlays/ha/` (code `social/`
+đã sẵn, opt-in). Mục 8 cần dựng thêm hạ tầng DB.

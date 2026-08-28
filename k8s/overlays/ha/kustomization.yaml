@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Overlay HA — CHỈ chứa resource THÊM MỚI (Redis + PDB + HPA + NetworkPolicy cho Redis).
+# Không tham chiếu base (k8s/) để tránh vòng lặp kustomize khi overlay nằm trong base.
+#
+# Cách bật chế độ HA (chạy TRÊN base đã deploy):
+#   kubectl apply -k k8s/                                   # base (idempotent)
+#   kubectl apply -k k8s/overlays/ha/                       # + Redis, PDB, HPA, netpol
+#   kubectl -n forum patch deployment backend --patch-file k8s/overlays/ha/backend-ha-patch.yaml
+#   # chỉ khi cài MỚI PVC ảnh (accessModes bất biến — sao lưu ảnh trước nếu PVC đã tồn tại):
+#   kubectl -n forum patch pvc backend-uploads --type=json --patch-file k8s/overlays/ha/uploads-rwx-patch.yaml
+#
+# ĐIỀU KIỆN (xem k8s/PRODUCTION.md mục 2):
+#  - Image backend build từ social/ SAU commit "K8s-ready" (có actuator + redis + redisson).
+#  - Đã load-test đường Redis rate-limit + socket redisson ở staging.
+#  - StorageClass "longhorn" hỗ trợ ReadWriteMany; metrics-server đã cài (HPA).
+
+namespace: forum
+
+resources:
+  - redis.yaml
+  - redis-networkpolicy.yaml
+  - backend-pdb.yaml
+  - backend-hpa.yaml

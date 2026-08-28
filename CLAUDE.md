@@ -80,11 +80,17 @@ mounted over the image's `default.conf` (Service still exposes 80 → `targetPor
 Ingress is unchanged; Docker Compose still uses the image's baked port-80 config).
 `k8s/networkpolicy.yaml` is default-deny ingress in `forum` + minimal allows (needs a
 NetworkPolicy-enforcing CNI). `k8s/priorityclass.yaml` (`forum-high`) is on mysql +
-backend. The backup CronJob verifies dump size + `gzip -t`. `k8s/PRODUCTION.md` is the
-living checklist (✅ done in `k8s/` / 🟡 `*.example.yaml` templates: `platform/cluster-issuer`,
-`platform/longhorn-backuptarget`, `platform/monitoring/prometheusrule`,
-`platform/argocd-application`, `mysql/backup-offsite`, `seal-secrets.sh` / 🔴 needs `social/`
-/ ⚙️ needs cluster-level work). `k8s/RUNBOOK.md` is the sequential P1–P12 deploy script.
+backend. The backup CronJob verifies dump size + `gzip -t`. `k8s/overlays/ha/` is an opt-in
+kustomize overlay (`kubectl apply -k k8s/overlays/ha/`) that adds a single Redis
+(`k8s/overlays/ha/redis.yaml`), bumps backend to 3 replicas + RollingUpdate + PDB + HPA +
+topologySpread, sets `RATELIMIT_BACKEND=redis` / `SOCKET_STORE=redisson` /
+`SPRING_DATA_REDIS_HOST=redis`, and patches the uploads PVC to `ReadWriteMany` — needs a
+rebuilt backend image (post the `social/` "K8s-ready" commit) and staging load-testing first.
+`k8s/PRODUCTION.md` is the living checklist (✅ done / 🟡 `*.example.yaml` templates:
+`platform/cluster-issuer`, `platform/longhorn-backuptarget`,
+`platform/monitoring/{prometheusrule,servicemonitor}`, `platform/argocd-application`,
+`mysql/backup-offsite`, `seal-secrets.sh` / 🔴 needs `social/` / ⚙️ needs cluster-level work).
+`k8s/RUNBOOK.md` is the sequential P1–P12 deploy script.
 
 **Backend alone:**
 ```
@@ -350,11 +356,27 @@ uses `./mvnw install -DskipTests`. No frontend tests.
   `{success:false,statusCode:429,description:"Bạn thao tác quá nhanh..."}` (surfaces via
   the FE's `e?.description`). Client IP from `X-Forwarded-For`/`X-Real-IP` then
   `getRemoteAddr`. Tunable via `app.ratelimit.*` props / `RATELIMIT_*` env
-  (`RATELIMIT_ENABLED=false` disables).
+  (`RATELIMIT_ENABLED=false` disables). Counting is delegated to a `RateLimitStore`:
+  `InMemoryRateLimitStore` (default, `app.ratelimit.backend=memory`) or `RedisRateLimitStore`
+  (`=redis`, INCR/EXPIRE on `StringRedisTemplate`, **fail-open** on error); `new RateLimitFilter()`
+  still defaults to in-memory. `RATELIMIT_BACKEND=redis` + `SPRING_DATA_REDIS_HOST` shares the
+  counter across replicas.
 - Real-time chat: `socket/SocketModule` registers `netty-socketio` listeners
   (`send_message` / `get_message` events, room per `conversationID`); token passed as a
   `token` URL param on the handshake. Runs on its own port (8082), separate from the
-  Spring web port.
+  Spring web port. `SocketIOConfig` wires `RedissonStoreFactory` when `app.socket.store=redisson`
+  (`SOCKET_STORE` env, opt-in) so rooms/broadcast sync across instances;
+  `SocketService.sendSocketMessage`/`broadcastExcept` use `roomOps.sendEvent(event, excludedClient,
+  data)` (same single-instance, cross-instance with the store). Presence is a `PresenceRegistry`
+  — `InMemoryPresenceRegistry` (default, old `lastSeen` map) or `RedisPresenceRegistry`
+  (`presence:<uid>` key, 45s TTL). Redis/redisson paths are compile + unit-test only —
+  load-test staging before backend `replicas>1` (`k8s/overlays/ha/`).
+- Actuator: `spring-boot-starter-actuator` + `micrometer-registry-prometheus` on a **separate
+  management port `8090`** (`MANAGEMENT_PORT`, NOT exposed via Ingress). Exposed:
+  `health,info,prometheus`; K8s probes hit `/actuator/health/{readiness,liveness}` (readiness
+  group = `readinessState,db`). `management.health.redis.enabled=false` by default (turn on only
+  when Redis is wired, else readiness goes DOWN with no Redis). Graceful shutdown on
+  (`server.shutdown=graceful` 25s; Deployment `terminationGracePeriodSeconds: 40`).
 - Uploaded files land on disk at `./uploads/images/<type>/` (`app.file.upload-dir`).
   `ResourceWebConfig` serves them at `/images/**` from `file:./uploads/images/` (with a
   `classpath:/static/uploads/images/` fallback for the seeded images). Signup avatar is

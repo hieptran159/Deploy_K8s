@@ -1,0 +1,25 @@
+# Prometheus Operator scrape metrics của backend qua Actuator (/actuator/prometheus, cổng 8090).
+# Cần kube-prometheus-stack đã cài; apply riêng (không nằm trong kustomization của app).
+#   kubectl apply -f k8s/platform/monitoring/servicemonitor.yaml
+#
+# App phải chạy với micrometer-registry-prometheus (đã thêm vào social/pom.xml) và
+# management.endpoints.web.exposure.include chứa "prometheus" (đã đặt trong application.properties).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: forum-backend
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack        # để Prometheus của chart nhận
+    app.kubernetes.io/part-of: forum
+spec:
+  namespaceSelector:
+    matchNames: ["forum"]
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: backend
+  endpoints:
+    - port: mgmt
+      path: /actuator/prometheus
+      interval: 30s
+      scheme: http
