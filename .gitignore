@@ -1,6 +1,10 @@
 # Cấu hình môi trường thật (chứa secrets) — không commit
 .env
 
+# Secrets thật của K8s (dùng để sinh Secret "forum-secrets") — không commit
+/k8s/secrets.env
+/k8s/**/secret.yaml
+
 # Bản sao lưu database / uploads
 /backup/
 

@@ -1,0 +1,16 @@
+# Headless service: DNS "mysql" (và "mysql-0.mysql") -> pod MySQL trong cùng namespace.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: database
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/component: database
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: 3306

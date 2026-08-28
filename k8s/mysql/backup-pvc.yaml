@@ -1,0 +1,14 @@
+# Nơi CronJob backup ghi file mysqldump (.sql.gz). Longhorn, tách khỏi volume dữ liệu.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-backup
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: database-backup
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 10Gi

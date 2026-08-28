@@ -41,6 +41,36 @@ DB export/import for infra migration: `scripts/db-export.sh` / `scripts/db-impor
 `scripts/backfill-hashtags.sh` is a one-off to index `#tags` in pre-existing posts (see
 the Hashtags note under backend architecture).
 
+**Kubernetes** — `k8s/` holds a kustomize set (`kubectl apply -k k8s/`), a 1-1 port of
+`docker-compose.yml`; full guide in `k8s/README.md`. Target is a bare-metal cluster
+(3 control-plane + 3 worker, host subnets `198.18.{1,2,128}.0/24`); `k8s/README.md` Part A
+bootstraps **Longhorn** (StorageClass `longhorn`, 3 replicas), **MetalLB**
+(`k8s/platform/metallb-pool.yaml`, pool `198.18.1.240-250`), **ingress-nginx** (LB IP pinned
+to `198.18.1.240`, 2 replicas), and optional cert-manager — none assumed present. Workloads: `StatefulSet/mysql` (1 replica,
+headless `Service/mysql`, PVC `data` on `longhorn`), `CronJob/mysql-backup` (daily
+`mysqldump|gzip` → PVC `mysql-backup`, keeps 14; `k8s/backup-shell.yaml` is a manual pod to
+read that PVC), `Deployment/backend` (1 replica, `Recreate`, initContainer waits for
+`mysql:3306`, `Service` exposes 8081+8082, PVC `backend-uploads` RWO → `/app/uploads`),
+`Deployment/frontend` (nginx static, 2 replicas, podAntiAffinity + `PodDisruptionBudget`),
+`Ingress/forum` with **3 hostnames** (`forum.hipe.id.vn` → frontend, `api.hipe.id.vn` →
+backend:8081, `ws.hipe.id.vn` → backend:8082) mirroring the Cloudflare-tunnel layout.
+Default scheme is **HTTP** — the `198.18.0.0/15` host range is non-routable so Let's Encrypt
+HTTP-01 can't work; HTTPS needs DNS-01 or an internal CA (`k8s/README.md` "Bật HTTPS").
+Images are `ghcr.io/hieptran159/forum-{backend,frontend}` (set in `kustomization.yaml`
+`images:`, tag `v1`); pods reference an `imagePullSecrets: [ghcr]` created imperatively
+(skip if the GHCR packages are public).
+Non-secret env in `ConfigMap/backend-config`; secrets in `Secret/forum-secrets` generated
+by `secretGenerator` from `k8s/secrets.env` (gitignored, copy from `secrets.env.example`).
+No MySQL init script — backend `JPA_DDL_AUTO=update` builds the schema on an empty DB;
+`k8s/seed-db.sh` loads a dump/sample data via `kubectl exec`. The frontend image bakes
+`VITE_API_URL`/`VITE_SOCKET_URL` at build time (`--build-arg`, currently
+`http://api.hipe.id.vn` / `http://ws.hipe.id.vn`), so those must match `ingress.yaml` hosts
++ `APP_CORS_ALLOWED_ORIGINS` (`http://forum.hipe.id.vn`) in the ConfigMap — switching to
+HTTPS means rebuilding the FE image and editing all three. Backend
+stays 1 replica (in-RAM `RateLimitFilter` + netty-socketio state, RWO uploads); going HA
+needs Redis + object storage in `social/` — see `k8s/README.md` Part H. Nothing about the
+Docker Compose flow changed.
+
 **Backend alone:**
 ```
 cd social

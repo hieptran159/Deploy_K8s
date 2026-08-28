@@ -1,0 +1,18 @@
+# Ảnh người dùng upload -> /app/uploads trong container backend (tương đương volume
+# "uploads" của docker-compose). ReadWriteOnce trên Longhorn (3 bản sao) -> mất node
+# thì pod backend lên lại ở node khác và attach được. Chỉ 1 pod backend mount cùng lúc
+# -> backend giữ 1 replica + strategy Recreate. Muốn scale backend >1: đổi StorageClass
+# sang loại RWX (longhorn-rwx / NFS) rồi sửa accessModes thành ReadWriteMany.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backend-uploads
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: backend
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 5Gi

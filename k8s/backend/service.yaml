@@ -1,0 +1,19 @@
+# ClusterIP: Ingress route tới cổng 8081 (REST) và 8082 (Socket.IO).
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: backend
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/component: backend
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+    - name: socket
+      port: 8082
+      targetPort: socket

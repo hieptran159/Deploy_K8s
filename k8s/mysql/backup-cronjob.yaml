@@ -1,0 +1,64 @@
+# mysqldump định kỳ -> PVC mysql-backup, giữ lại 14 bản gần nhất.
+# Chạy tay 1 lần:  kubectl -n forum create job --from=cronjob/mysql-backup mysql-backup-now
+# Xem file:        kubectl -n forum exec deploy/backend -- ls -lh /mnt   (không dùng được — xem README, mount tạm 1 pod)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: database-backup
+spec:
+  schedule: "30 18 * * *"        # 18:30 UTC hằng ngày (01:30 giờ VN). Đổi theo nhu cầu.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: forum
+            app.kubernetes.io/component: database-backup
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: dump
+              image: mysql:8.0
+              env:
+                - name: MYSQL_PWD
+                  valueFrom:
+                    secretKeyRef:
+                      name: forum-secrets
+                      key: MYSQL_ROOT_PASSWORD
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  TS=$(date +%Y%m%d-%H%M%S)
+                  OUT=/backup/socialapp-$TS.sql.gz
+                  echo "Dumping -> $OUT"
+                  mysqldump -h mysql -uroot \
+                    --single-transaction --routines --triggers --no-tablespaces \
+                    socialapp | gzip > "$OUT"
+                  echo "Done: $(ls -lh "$OUT")"
+                  # Dọn: chỉ giữ 14 file mới nhất
+                  ls -1t /backup/socialapp-*.sql.gz | tail -n +15 | xargs -r rm -f
+                  echo "Còn lại:"; ls -1t /backup/socialapp-*.sql.gz
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: mysql-backup

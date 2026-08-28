@@ -1,0 +1,27 @@
+# Cấu hình MetalLB (L2) — dải IP để cấp cho Service kiểu LoadBalancer.
+# KHÔNG nằm trong kustomization của app; apply riêng sau khi cài MetalLB:
+#   kubectl apply -f k8s/platform/metallb-pool.yaml
+#
+# Dải host của bạn: 198.18.1.0/24, 198.18.2.0/24, 198.18.128.0/24.
+# Ở đây lấy 198.18.1.240-198.18.1.250 (11 IP) cho LoadBalancer.
+#   -> ĐIỀU KIỆN: các IP này phải TRỐNG (không cấp cho host/DHCP nào) và nằm CÙNG
+#      L2 segment với interface của các node. Nếu node của bạn ở subnet 198.18.2.0/24
+#      hay .128.0/24 thì đổi dải cho khớp subnet đó.
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: lan-pool
+  namespace: metallb-system
+spec:
+  addresses:
+    - 198.18.1.240-198.18.1.250
+  autoAssign: true
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: lan-l2
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - lan-pool

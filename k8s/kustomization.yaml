@@ -1,0 +1,41 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Mọi resource vào namespace "forum".
+namespace: forum
+
+resources:
+  - namespace.yaml
+  - mysql/service.yaml
+  - mysql/statefulset.yaml
+  - mysql/backup-pvc.yaml
+  - mysql/backup-cronjob.yaml
+  - backend/configmap.yaml
+  - backend/pvc-uploads.yaml
+  - backend/deployment.yaml
+  - backend/service.yaml
+  - frontend/deployment.yaml
+  - frontend/service.yaml
+  - frontend/pdb.yaml
+  - ingress.yaml
+
+# Secret "forum-secrets" sinh từ k8s/secrets.env (bạn tự tạo từ secrets.env.example).
+secretGenerator:
+  - name: forum-secrets
+    envs:
+      - secrets.env
+
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/part-of: forum
+
+# Registry: ảnh đẩy lên GHCR. Đổi tag khi lên phiên bản mới
+# (hoặc:  cd k8s && kustomize edit set image forum-backend=ghcr.io/hieptran159/forum-backend:v2).
+images:
+  - name: forum-backend
+    newName: ghcr.io/hieptran159/forum-backend
+    newTag: v1
+  - name: forum-frontend
+    newName: ghcr.io/hieptran159/forum-frontend
+    newTag: v1

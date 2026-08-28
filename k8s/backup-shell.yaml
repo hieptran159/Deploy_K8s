@@ -1,0 +1,23 @@
+# Pod tạm để xem / copy file trong PVC mysql-backup. KHÔNG nằm trong kustomization —
+# apply thủ công khi cần:  kubectl -n forum apply -f k8s/backup-shell.yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: backup-shell
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: database-backup
+spec:
+  restartPolicy: Never
+  containers:
+    - name: shell
+      image: busybox:1.36
+      command: ["sh", "-c", "sleep 3600"]
+      volumeMounts:
+        - name: backup
+          mountPath: /backup
+          readOnly: true
+  volumes:
+    - name: backup
+      persistentVolumeClaim:
+        claimName: mysql-backup

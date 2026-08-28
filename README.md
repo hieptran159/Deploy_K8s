@@ -21,6 +21,9 @@ docker compose up -d --build
 
 Hướng dẫn chi tiết (biến môi trường, SendGrid, Cloudflare Tunnel, migrate DB…): xem [`DEPLOY.md`](DEPLOY.md).
 
+**Triển khai trên Kubernetes:** bộ manifest kustomize + hướng dẫn ở [`k8s/README.md`](k8s/README.md)
+(`kubectl apply -k k8s/`).
+
 > Deploy thật nên đặt: `APP_CORS_ALLOWED_ORIGINS` (giới hạn origin FE), `MESSAGE_CRYPTO_KEY`
 > (bật mã hoá tin nhắn), `RATELIMIT_TRUST_FORWARDED=true` (chỉ khi có nginx/Cloudflare phía trước),
 > và **rotate** `JWT_SECRET` / mật khẩu DB khỏi giá trị mặc định.

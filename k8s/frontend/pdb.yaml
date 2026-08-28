@@ -1,0 +1,13 @@
+# Khi rút node để bảo trì (drain), luôn giữ >= 1 pod frontend chạy.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: frontend
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: frontend

@@ -1,0 +1,60 @@
+# 3 hostname (giống sơ đồ Cloudflare Tunnel trong DEPLOY.md), cùng trỏ về IP LoadBalancer
+# của ingress-nginx (MetalLB cấp: 198.18.1.240 — xem k8s/platform/metallb-pool.yaml):
+#   forum.hipe.id.vn -> frontend:80        (giao diện)
+#   api.hipe.id.vn   -> backend:8081       (REST + /images + /api-docs)
+#   ws.hipe.id.vn    -> backend:8082       (Socket.IO: chat, thông báo, presence)
+#
+# Nếu ĐỔI hostname/domain: phải đồng thời (1) build lại image frontend với
+# VITE_API_URL / VITE_SOCKET_URL mới, (2) sửa APP_CORS_ALLOWED_ORIGINS trong
+# k8s/backend/configmap.yaml.
+#
+# TLS: dải 198.18.0.0/15 KHÔNG định tuyến công khai -> Let's Encrypt HTTP-01 không dùng
+# được. Muốn HTTPS: dùng cert-manager solver DNS-01 (nếu hipe.id.vn có API) hoặc CA nội
+# bộ, rồi bỏ comment block "tls" bên dưới và build lại FE với https://. Xem k8s/README.md.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: forum
+  labels:
+    app.kubernetes.io/part-of: forum
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "20m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # cert-manager.io/cluster-issuer: letsencrypt-dns01
+spec:
+  ingressClassName: nginx
+  # tls:
+  #   - hosts: [forum.hipe.id.vn, api.hipe.id.vn, ws.hipe.id.vn]
+  #     secretName: forum-tls
+  rules:
+    - host: forum.hipe.id.vn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  number: 80
+    - host: api.hipe.id.vn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 8081
+    - host: ws.hipe.id.vn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 8082
