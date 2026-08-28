@@ -1,0 +1,89 @@
+# Cảnh báo cho namespace forum. Cần Prometheus Operator (kube-prometheus-stack) đã cài
+# và cấu hình quét ruleSelector khớp label "release: kube-prometheus-stack" (mặc định của
+# chart). KHÔNG nằm trong kustomization của app.
+#
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+#     -n monitoring --create-namespace
+#   kubectl apply -f k8s/platform/monitoring/prometheusrule.yaml
+#
+# App chưa expose metrics (social/ chưa có Actuator/Micrometer) -> các rule dưới dựa trên
+# metric của kube-state-metrics + node-exporter, KHÔNG cần sửa app.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: forum-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+    app.kubernetes.io/part-of: forum
+spec:
+  groups:
+    - name: forum.rules
+      rules:
+        - alert: ForumPodCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="forum"}[15m]) > 3
+          for: 10m
+          labels: {severity: critical}
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} restart liên tục"
+            description: "Container {{ $labels.container }} restart > 3 lần trong 15 phút."
+
+        - alert: ForumPodNotReady
+          expr: |
+            sum by (namespace, pod) (kube_pod_status_ready{namespace="forum", condition="true"}) == 0
+          for: 15m
+          labels: {severity: critical}
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} không Ready > 15 phút"
+
+        - alert: ForumDeploymentReplicasMismatch
+          expr: |
+            kube_deployment_status_replicas_available{namespace="forum"}
+              < kube_deployment_spec_replicas{namespace="forum"}
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: "Deployment {{ $labels.deployment }} thiếu replica sẵn sàng"
+
+        - alert: ForumStatefulSetDown
+          expr: |
+            kube_statefulset_status_replicas_ready{namespace="forum", statefulset="mysql"} < 1
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: "MySQL (StatefulSet) không có replica Ready — DB down"
+
+        - alert: ForumPVCFillingUp
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace="forum"}
+              / kubelet_volume_stats_capacity_bytes{namespace="forum"} < 0.15
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "PVC {{ $labels.persistentvolumeclaim }} còn < 15% dung lượng"
+
+        - alert: ForumBackupJobFailed
+          expr: |
+            kube_job_status_failed{namespace="forum", job_name=~"mysql-backup.*"} > 0
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: "Job backup DB thất bại ({{ $labels.job_name }})"
+
+        - alert: ForumBackupJobMissing
+          expr: |
+            time() - kube_cronjob_status_last_successful_time{namespace="forum", cronjob="mysql-backup"} > 129600
+          for: 1h
+          labels: {severity: critical}
+          annotations:
+            summary: "Không có backup DB thành công trong > 36 giờ"
+
+        - alert: ForumCertExpiringSoon
+          expr: |
+            (certmanager_certificate_expiration_timestamp_seconds{namespace="forum"} - time()) / 86400 < 15
+          for: 1h
+          labels: {severity: warning}
+          annotations:
+            summary: "Cert {{ $labels.name }} hết hạn trong < 15 ngày"

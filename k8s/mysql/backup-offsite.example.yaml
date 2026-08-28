@@ -1,0 +1,85 @@
+# Đẩy thư mục backup (PVC mysql-backup) lên S3/MinIO off-site. KHÔNG nằm trong
+# kustomization — sửa endpoint/bucket + tạo secret rồi apply riêng:
+#   kubectl -n forum apply -f k8s/mysql/backup-offsite.example.yaml
+#
+# Secret chứa key S3 (đổi giá trị thật):
+#   kubectl -n forum create secret generic s3-backup \
+#     --from-literal=access-key=AKIA... \
+#     --from-literal=secret-key=... \
+#     --from-literal=endpoint=https://s3.vd-noi-bo.example.com \
+#     --from-literal=bucket=forum-db-backup
+#
+# Chạy SAU mysql-backup (mysql-backup: 30 18 * * *  ->  offsite: 45 18 * * *).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup-offsite
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: database-backup
+spec:
+  schedule: "45 18 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 172800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: forum
+            app.kubernetes.io/component: database-backup
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: mc
+              image: minio/mc:RELEASE.2024-11-17T19-35-25Z
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: S3_ACCESS_KEY
+                  valueFrom: {secretKeyRef: {name: s3-backup, key: access-key}}
+                - name: S3_SECRET_KEY
+                  valueFrom: {secretKeyRef: {name: s3-backup, key: secret-key}}
+                - name: S3_ENDPOINT
+                  valueFrom: {secretKeyRef: {name: s3-backup, key: endpoint}}
+                - name: S3_BUCKET
+                  valueFrom: {secretKeyRef: {name: s3-backup, key: bucket}}
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  export MC_CONFIG_DIR=/tmp/mc
+                  mc alias set off "$S3_ENDPOINT" "$S3_ACCESS_KEY" "$S3_SECRET_KEY"
+                  # mirror + xoá file thừa ở đích cho khớp nguồn (giữ đúng 14 bản như CronJob chính)
+                  mc mirror --overwrite --remove /backup "off/$S3_BUCKET/socialapp/"
+                  echo "Đã đồng bộ:"; mc ls "off/$S3_BUCKET/socialapp/"
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: mysql-backup
+            - name: tmp
+              emptyDir: {}

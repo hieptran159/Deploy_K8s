@@ -65,6 +65,9 @@ kubectl get nodes
 kubectl get pods -n kube-system
 ```
 `Kỳ vọng`: mọi node `Ready`; pod CNI (calico/flannel/…) và `coredns` đều `Running`.
+Ghi lại CNI đang dùng: **Calico / Cilium / Antrea / Weave** → `k8s/networkpolicy.yaml`
+có hiệu lực. **Flannel thuần** → NetworkPolicy bị bỏ qua (cân nhắc chuyển Calico, hoặc
+chấp nhận và ghi vào rủi ro tồn dư).
 
 ### P1.2 kube-proxy mode (ảnh hưởng MetalLB L2)
 ```bash
@@ -365,7 +368,15 @@ curl -sS -i -H "Host: ws.hipe.id.vn" "http://$LB_IP/socket.io/?EIO=4&transport=p
 ```
 `Kỳ vọng`: `HTTP/1.1 200`, body kiểu `0{"sid":"...","upgrades":["websocket"],...}`.
 
-### P9.4 Trình duyệt (sau P8)
+### P9.4 NetworkPolicy (nếu CNI thực thi — xem P1.1)
+```bash
+kubectl -n forum run np-test --rm -it --image=busybox:1.36 --restart=Never -- \
+  sh -c 'nc -zv -w3 mysql 3306; echo rc=$?'
+```
+`Kỳ vọng`: **timeout / refused** (`rc` khác 0) — pod lạ (không mang label `component=backend`)
+KHÔNG vào được MySQL. Nếu `open` → NetworkPolicy chưa có hiệu lực (CNI không thực thi).
+
+### P9.5 Trình duyệt (sau P8)
 1. Mở `http://forum.hipe.id.vn` → trang chủ diễn đàn hiện, feed công khai load được.
 2. Mở DevTools → tab Network: các request tới `http://api.hipe.id.vn/...` trả 200,
    **không** có lỗi CORS (đỏ) trong Console.
@@ -374,7 +385,8 @@ curl -sS -i -H "Host: ws.hipe.id.vn" "http://$LB_IP/socket.io/?EIO=4&transport=p
    qua lại → tin nhắn hiện **realtime** (Socket.IO chạy).
 5. Ảnh upload hiển thị được (đường dẫn `http://api.hipe.id.vn/images/...`).
 
-✅ **Check P9**: 4 lệnh curl đúng kỳ vọng; luồng đăng ký → đăng bài → chat realtime OK.
+✅ **Check P9**: 3 lệnh curl đúng kỳ vọng; NetworkPolicy chặn pod lạ; luồng đăng ký →
+đăng bài → chat realtime OK.
 
 ---
 
@@ -475,6 +487,14 @@ kubectl uncordon "$NODE"
 `kubectl -n longhorn-system get volumes.longhorn.io -A`).
 
 ✅ **Check P12**: web tự hồi sau 1-3 phút, không mất bài/không mất user.
+
+---
+
+## Sau khi P1–P12 xong
+
+Hệ thống đã **chạy + chịu lỗi node + có backup**. Để lên **mức production đầy đủ**
+(HTTPS, SealedSecrets, backup off-site, observability, Pod Security, HA backend/DB) làm
+tiếp theo [`PRODUCTION.md`](PRODUCTION.md) — mục "Thứ tự đề xuất để gọi là prod".
 
 ---
 

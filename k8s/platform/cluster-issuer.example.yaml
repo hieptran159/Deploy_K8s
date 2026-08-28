@@ -1,0 +1,75 @@
+# cert-manager ClusterIssuer — chọn 1 trong 2 cách (dải 198.18.0.0/15 KHÔNG public
+# nên HTTP-01 bất khả). KHÔNG nằm trong kustomization của app — apply riêng.
+#
+# Cài cert-manager trước (xem k8s/README.md Phần A4):
+#   helm install cert-manager jetstack/cert-manager -n cert-manager --create-namespace --set crds.enabled=true
+#
+# Sau khi có Issuer + cert:
+#  1. k8s/ingress.yaml: bỏ comment annotation cert-manager.io/cluster-issuer + block spec.tls
+#  2. k8s/backend/configmap.yaml: APP_CORS_ALLOWED_ORIGINS = https://forum.hipe.id.vn
+#  3. build lại image FE: --build-arg VITE_API_URL=https://api.hipe.id.vn
+#                         --build-arg VITE_SOCKET_URL=https://ws.hipe.id.vn
+#  4. kubectl apply -k k8s/ ; kubectl -n forum rollout restart deploy/backend deploy/frontend
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CÁCH A — Let's Encrypt qua DNS-01 (nếu hipe.id.vn dùng Cloudflare)
+# ─────────────────────────────────────────────────────────────────────────────
+# Tạo API token Cloudflare (quyền Zone.DNS:Edit cho hipe.id.vn), rồi:
+#   kubectl -n cert-manager create secret generic cloudflare-api-token \
+#     --from-literal=api-token=<TOKEN>
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-dns01
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: hiepth159.social@gmail.com          # đổi nếu muốn
+    privateKeySecretRef:
+      name: letsencrypt-dns01-account-key
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-api-token
+              key: api-token
+        selector:
+          dnsZones: ["hipe.id.vn"]
+# ─────────────────────────────────────────────────────────────────────────────
+# CÁCH B — CA nội bộ (không phụ thuộc Internet / DNS provider)
+# ─────────────────────────────────────────────────────────────────────────────
+# Tin cậy: phải nạp cert CA (ca.crt bên dưới, lấy từ secret forum-internal-ca)
+# vào trust store của MỌI máy client. Phù hợp mạng nội bộ đóng.
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-root
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: forum-internal-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: forum-internal-ca
+  secretName: forum-internal-ca          # chứa ca.crt/tls.crt/tls.key
+  duration: 87600h                        # 10 năm
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned-root
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: forum-ca
+spec:
+  ca:
+    secretName: forum-internal-ca

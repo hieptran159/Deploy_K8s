@@ -4,6 +4,9 @@ Bộ manifest **kustomize** chạy toàn bộ diễn đàn (frontend + backend +
 cụm Kubernetes bare-metal. Chuyển đổi 1-1 từ `docker-compose.yml` ở thư mục gốc; bản
 Compose vẫn dùng được, không bị đụng tới ([`../DEPLOY.md`](../DEPLOY.md)).
 
+- Chạy tuần tự có check từng bước: [`RUNBOOK.md`](RUNBOOK.md)
+- Danh sách việc để lên mức production (đã làm / còn lại): [`PRODUCTION.md`](PRODUCTION.md)
+
 Đã điền sẵn theo hạ tầng của bạn:
 
 | Thông số | Giá trị |
@@ -325,6 +328,14 @@ annotation cert-manager). Vẫn phải build lại FE với `https://` + đổi 
   ingress-nginx (Service ClusterIP). Mở NodePort thẳng vào backend thì phải để `"false"`.
 - **Đổi `MYSQL_ROOT_PASSWORD` sau khi PVC đã tạo**: MySQL chỉ đặt mật khẩu lần khởi tạo
   volume đầu. Về sau phải `ALTER USER` trong DB (hoặc xoá PVC `data-mysql-0` → mất dữ liệu).
-- **Secret** chỉ base64 trong etcd. Production nên SealedSecrets / External Secrets / SOPS.
+- **Secret** chỉ base64 trong etcd. Production nên SealedSecrets (`k8s/seal-secrets.sh`) /
+  External Secrets / SOPS + bật etcd encryption-at-rest.
+- **NetworkPolicy** (`k8s/networkpolicy.yaml`): chỉ có tác dụng nếu CNI của cụm thực thi
+  NetworkPolicy (**Calico / Cilium / Antrea / Weave**). Flannel thuần bỏ qua — kiểm tra
+  `kubectl get pods -n kube-system` xem CNI nào đang chạy.
+- **Pod chạy non-root**: frontend nghe cổng **8080** trong container (nginx rootless qua
+  `k8s/frontend/nginx-config.yaml`); Service vẫn expose 80 (`targetPort: http` → 8080) nên
+  Ingress không đổi. backend/mysql chạy uid 1000/999.
 - **Longhorn + control-plane**: pod app không lên control-plane (taint mặc định); Longhorn
   chỉ cần chạy trên 3 worker có đĩa dữ liệu.
+- Toàn bộ việc còn lại để "chuẩn prod": [`PRODUCTION.md`](PRODUCTION.md).

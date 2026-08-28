@@ -1,0 +1,40 @@
+# Quản lý deploy bằng GitOps (Argo CD): Argo CD theo dõi k8s/ trong repo, tự đồng bộ
+# khi có commit mới, hiển thị drift. KHÔNG nằm trong kustomization của app.
+#
+# Cài Argo CD:
+#   kubectl create namespace argocd
+#   kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+# Rồi: kubectl apply -f k8s/platform/argocd-application.example.yaml
+#
+# LƯU Ý:
+#  - Repo có k8s/secrets.env bị .gitignore -> Argo CD build kustomize sẽ THIẾU file cho
+#    secretGenerator => phải chuyển sang SealedSecret trước (xem k8s/seal-secrets.sh) rồi
+#    comment secretGenerator. GitOps + secret plaintext không đi cùng nhau.
+#  - Secret "ghcr" (pull image) vẫn tạo tay 1 lần, không để trong Git.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: forum
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/hieptran159/Deploy_K8s.git
+    targetRevision: main
+    path: k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: forum
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 15s
+        maxDuration: 5m
+        factor: 2

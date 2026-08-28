@@ -71,6 +71,21 @@ stays 1 replica (in-RAM `RateLimitFilter` + netty-socketio state, RWO uploads); 
 needs Redis + object storage in `social/` — see `k8s/README.md` Part H. Nothing about the
 Docker Compose flow changed.
 
+Prod hardening applied in `k8s/`: every workload runs non-root (backend uid 1000, frontend
+uid 101, mysql/backup uid 999) with `seccompProfile: RuntimeDefault`, dropped capabilities,
+`allowPrivilegeEscalation: false`; backend + frontend + backup CronJob use
+`readOnlyRootFilesystem` with `emptyDir` scratch (mysql exempted — too fragile). The
+frontend runs rootless nginx on container port **8080** via `ConfigMap/frontend-nginx`
+mounted over the image's `default.conf` (Service still exposes 80 → `targetPort: http`, so
+Ingress is unchanged; Docker Compose still uses the image's baked port-80 config).
+`k8s/networkpolicy.yaml` is default-deny ingress in `forum` + minimal allows (needs a
+NetworkPolicy-enforcing CNI). `k8s/priorityclass.yaml` (`forum-high`) is on mysql +
+backend. The backup CronJob verifies dump size + `gzip -t`. `k8s/PRODUCTION.md` is the
+living checklist (✅ done in `k8s/` / 🟡 `*.example.yaml` templates: `platform/cluster-issuer`,
+`platform/longhorn-backuptarget`, `platform/monitoring/prometheusrule`,
+`platform/argocd-application`, `mysql/backup-offsite`, `seal-secrets.sh` / 🔴 needs `social/`
+/ ⚙️ needs cluster-level work). `k8s/RUNBOOK.md` is the sequential P1–P12 deploy script.
+
 **Backend alone:**
 ```
 cd social

@@ -9,8 +9,10 @@
 # k8s/backend/configmap.yaml.
 #
 # TLS: dải 198.18.0.0/15 KHÔNG định tuyến công khai -> Let's Encrypt HTTP-01 không dùng
-# được. Muốn HTTPS: dùng cert-manager solver DNS-01 (nếu hipe.id.vn có API) hoặc CA nội
-# bộ, rồi bỏ comment block "tls" bên dưới và build lại FE với https://. Xem k8s/README.md.
+# được. Muốn HTTPS: cài cert-manager + tạo Issuer từ k8s/platform/cluster-issuer.example.yaml
+# (DNS-01 Cloudflare = "letsencrypt-dns01", hoặc CA nội bộ = "forum-ca"), rồi bỏ comment
+# annotation + block "tls" bên dưới (đổi tên issuer cho khớp) và build lại FE với https://.
+# Các bước đầy đủ: k8s/README.md mục "Bật HTTPS".
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
