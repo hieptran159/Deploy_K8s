@@ -90,14 +90,26 @@ rebuilt backend image (post the `social/` "K8s-ready" commit) and staging load-t
 `platform/cluster-issuer`, `platform/longhorn-backuptarget`,
 `platform/monitoring/{prometheusrule,servicemonitor}`, `platform/argocd-application`,
 `mysql/backup-offsite`, `seal-secrets.sh` / 🔴 needs `social/` / ⚙️ needs cluster-level work).
-`k8s/RUNBOOK.md` is the sequential P1–P12 deploy script.
+`k8s/RUNBOOK.md` is the sequential P1–P12 deploy script. `k8s/resourcequota.yaml` (in the base)
+adds a namespace `LimitRange` + `ResourceQuota`. `k8s/migrate/` holds an opt-in Flyway
+migrate Job + a `gen-migration-cm.sh` that regenerates `migration-cm.yaml` from
+`social/.../db/migration/*.sql` (for the eventual `ddl-auto` → Job cutover). CI/CD:
+`.github/workflows/ci.yml` (PR: backend unit tests, `kustomize build` base+overlay, FE build),
+`.github/workflows/release.yml` (tag `v*` → build+push `forum-{backend,frontend}` to GHCR +
+Trivy scan; FE URLs from repo vars `PUBLIC_API_URL`/`PUBLIC_SOCKET_URL`),
+`.github/dependabot.yml`. The old `jekyll-gh-pages.yml` was removed (template cruft).
 
 **Backend alone:**
 ```
 cd social
 ./mvnw spring-boot:run        # needs a MySQL on localhost:3306 / db socialapp
-./mvnw install -DskipTests    # build jar (target/*.jar); this is what the Dockerfile runs
+./mvnw install -DskipTests    # build jar (target/*.jar)
 ```
+`social/Dockerfile`: multi-stage — JDK build stage (`dependency:go-offline` then `mvnw package`),
+JRE runtime stage (`eclipse-temurin:17-jre-jammy`) running as **non-root user `app` (uid 1000,
+matches the k8s `securityContext`)**, `/app/uploads` pre-created owned by 1000 so both the Docker
+named volume (compose) and the PVC (k8s) are writable. Exposes 8081/8082/8090. `forum_fe/Dockerfile`
+build stage is `node:20-alpine` (`npm ci`).
 `application.properties` reads env vars (`MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`,
 `MYSQL_PASSWORD`, `MYSQL_DATABASE`, `SERVER_PORT`, `JWT_SECRET`, `SENDGRID_*`,
 `SOCKET_SERVER_PORT/HOST`) with localhost defaults; compose overrides them.

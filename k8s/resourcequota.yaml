@@ -1,0 +1,38 @@
+# Rào chắn tài nguyên cho namespace forum: pod thiếu resources -> nhận mặc định (LimitRange);
+# tổng namespace bị chặn trần (ResourceQuota) để một pod loạn không ăn hết 3 worker.
+# Số liệu tính dư cho base + overlay HA + Job backup. Chỉnh nếu cụm khác cấu hình.
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: forum-defaults
+  labels:
+    app.kubernetes.io/part-of: forum
+spec:
+  limits:
+    - type: Container
+      default:                 # limits mặc định nếu container không khai
+        cpu: "1"
+        memory: 512Mi
+      defaultRequest:          # requests mặc định
+        cpu: 50m
+        memory: 64Mi
+      max:
+        cpu: "3"
+        memory: 3Gi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: forum-quota
+  labels:
+    app.kubernetes.io/part-of: forum
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 7Gi
+    limits.cpu: "14"
+    limits.memory: 14Gi
+    pods: "40"
+    persistentvolumeclaims: "12"
+    services.loadbalancers: "0"   # LB chỉ ở ns ingress-nginx, không tạo trong forum

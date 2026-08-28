@@ -22,7 +22,7 @@ Trạng thái từng hạng mục để đưa hệ thống lên mức production
 | Secret không để plaintext (SealedSecrets) | 🟡 | `k8s/seal-secrets.sh` — cài controller, chạy script, sửa `kustomization.yaml` |
 | etcd encryption-at-rest | ⚙️ | `EncryptionConfiguration` trên API server |
 | Pod Security Admission — `warn`+`audit`=`restricted` | ✅ | `k8s/namespace.yaml` (chưa CHẶN). Đổi sang `enforce` sau khi deploy sạch (dưới) |
-| Quét image (Trivy) + ký (cosign) + admission (Kyverno/Gatekeeper) | ⚙️ | pipeline CI + policy controller |
+| Quét image (Trivy) | ✅ | `.github/workflows/release.yml` (báo cáo, chưa chặn). Ký cosign + admission Kyverno: ⚙️ |
 | Rotate `JWT_SECRET` / mật khẩu DB khỏi giá trị mặc định commit trong `social/` | 🔴/⚙️ | `secrets.env` đặt giá trị mới; defaults trong `application.properties` chỉ là fallback |
 | Rate-limit / WAF ở ingress | 🟡 | annotation `nginx.ingress.kubernetes.io/limit-rps`, ModSecurity add-on |
 
@@ -79,10 +79,15 @@ pod-security.kubernetes.io/enforce-version: latest
 
 | Hạng mục | TT | Ở đâu |
 |---|---|---|
+| CI (test + kustomize build + FE build) | ✅ | `.github/workflows/ci.yml` |
+| Release image lên GHCR khi tag `v*` (+ Trivy scan) | ✅ | `.github/workflows/release.yml` (đặt Repo vars `PUBLIC_API_URL`/`PUBLIC_SOCKET_URL` nếu domain khác) |
+| Dependabot (maven/npm/actions/docker) | ✅ | `.github/dependabot.yml` |
+| Image chạy non-root, JRE (nhẹ) | ✅ | `social/Dockerfile` (JRE 17 + user `app` uid 1000); FE non-root ở tầng k8s |
+| ResourceQuota + LimitRange cho ns | ✅ | `k8s/resourcequota.yaml` |
 | GitOps (Argo CD) | 🟡 | `k8s/platform/argocd-application.example.yaml` — **yêu cầu** SealedSecret trước |
-| Schema migration bằng Job (bỏ `ddl-auto`) | 🔴 | lộ trình trong `social/src/main/resources/db/migration/README.md`; Job `pre-sync` + `FLYWAY_ENABLED=false` ở pod app |
+| Schema migration bằng Job (bỏ `ddl-auto`) | 🟡 | `k8s/migrate/` (Job Flyway + ConfigMap + `gen-migration-cm.sh`). Cutover cần vòng `validate` ở staging — xem `k8s/migrate/README.md` |
 | Staging / canary | ⚙️ | overlay `k8s/overlays/staging` + Argo Rollouts |
-| Resource requests/limits | ✅ | đã đặt cho mọi container (backend không giới hạn CPU cứng thấp — tránh throttle JVM, limit 2) |
+| Resource requests/limits | ✅ | mọi container (backend limit CPU 2 — tránh throttle JVM); + LimitRange điền mặc định |
 | HPA cho backend | ✅ (overlay) | `k8s/overlays/ha/backend-hpa.yaml` (3→8, CPU 70%, cần metrics-server) |
 | HPA cho frontend | ✅ | `k8s/frontend/hpa.yaml` (2→6, CPU 75%; nằm im nếu chưa có metrics-server) |
 | Rút pod êm (graceful drain) | ✅ | backend `server.shutdown=graceful`; frontend `preStop: sleep 5; nginx -s quit` |
@@ -93,16 +98,21 @@ pod-security.kubernetes.io/enforce-version: latest
 
 ## Thứ tự đề xuất để "gọi là prod"
 
+0. **CI** — bật GitHub Actions (`ci.yml` chạy sẵn khi PR). Tạo Repo vars
+   `PUBLIC_API_URL`/`PUBLIC_SOCKET_URL` nếu domain khác `hipe.id.vn`, rồi `git tag v1.0.0 &&
+   git push --tags` để `release.yml` build/push image lên GHCR.
 1. **CNI enforce NetworkPolicy** — xác nhận (`kubectl get pods -n kube-system` có calico/cilium). Nếu Flannel: cân nhắc chuyển Calico hoặc chấp nhận NP không hiệu lực.
 2. **HTTPS** — cài cert-manager, tạo Issuer (`k8s/platform/cluster-issuer.example.yaml`), rebuild FE `https://`, bật `spec.tls` trong Ingress.
 3. **SealedSecrets** — `k8s/seal-secrets.sh`, bỏ `secretGenerator`.
 4. **Backup off-site** — tạo secret S3, apply `backup-offsite.example.yaml` + `longhorn-backuptarget.example.yaml`; chạy thử restore.
 5. **Observability** — `kube-prometheus-stack` + `prometheusrule.yaml` + `servicemonitor.yaml`; nối Alertmanager tới kênh trực.
-6. **Pod Security `restricted`** trên namespace.
-7. **HA backend** — build lại image backend (đã có code), dựng staging, `kubectl apply -k k8s/overlays/ha/`,
-   load-test (đăng nhập dồn dập để kiểm rate-limit dùng chung; 2 client trên 2 pod khác nhau chat +
-   presence realtime). Xanh thì mới lên prod.
-8. **MySQL HA** — MySQL Operator / Bitnami; đổi `MYSQL_HOST`.
+6. **Pod Security `restricted`** — đổi `warn/audit` → `enforce` trong `k8s/namespace.yaml` sau khi deploy sạch.
+7. **HA backend** — build lại image backend (đã có code), dựng staging, `kubectl apply -k k8s/overlays/ha/`
+   + `kubectl patch` (xem overlay), load-test (đăng nhập dồn dập kiểm rate-limit dùng chung; 2 client
+   trên 2 pod khác nhau chat + presence realtime). Xanh thì mới lên prod.
+8. **Schema**: chuyển sang `k8s/migrate/` + `FLYWAY_ENABLED=false`/`JPA_DDL_AUTO=none` (cần vòng
+   `validate` staging — `k8s/migrate/README.md`).
+9. **MySQL HA** — MySQL Operator / Bitnami; đổi `MYSQL_HOST`.
 
-Mục 1–6 làm được ngay với repo này + thao tác cụm. Mục 7 dùng `k8s/overlays/ha/` (code `social/`
-đã sẵn, opt-in). Mục 8 cần dựng thêm hạ tầng DB.
+Mục 0–6, 8 làm được với repo này + thao tác cụm. Mục 7 dùng `k8s/overlays/ha/` (code `social/`
+đã sẵn, opt-in). Mục 9 cần dựng thêm hạ tầng DB.

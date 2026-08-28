@@ -88,6 +88,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: database-backup
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: db-migrate      # Job k8s/migrate/migrate-job.yaml
       ports:
         - protocol: TCP
           port: 3306

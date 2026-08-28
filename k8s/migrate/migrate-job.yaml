@@ -1,0 +1,72 @@
+# Chạy Flyway migrate như một Job RIÊNG, TRƯỚC khi rollout app — bước để bỏ dần
+# hibernate.ddl-auto (xem social/src/main/resources/db/migration/README.md).
+#
+# KHÔNG nằm trong kustomization chính. Trình tự dùng:
+#   ./k8s/migrate/gen-migration-cm.sh            # sinh lại migration-cm.yaml nếu có V2+
+#   kubectl -n forum apply -f k8s/migrate/migration-cm.yaml
+#   kubectl -n forum apply -f k8s/migrate/migrate-job.yaml
+#   kubectl -n forum wait --for=condition=complete job/flyway-migrate --timeout=300s
+#   kubectl -n forum logs job/flyway-migrate
+#   # rồi rollout app với FLYWAY_ENABLED=false + JPA_DDL_AUTO=validate (hoặc none)
+#
+# GitOps: đặt Job này làm Helm "pre-upgrade" hook / Argo CD PreSync.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: flyway-migrate
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: db-migrate
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: forum
+        app.kubernetes.io/component: db-migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: flyway
+          image: flyway/flyway:10-alpine
+          args:
+            - "-url=jdbc:mysql://mysql:3306/socialapp?allowPublicKeyRetrieval=true&useSSL=false"
+            - "-user=root"
+            - "-locations=filesystem:/flyway/sql"
+            - "-baselineOnMigrate=true"
+            - "-baselineVersion=1"
+            - "migrate"
+          env:
+            - name: FLYWAY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: forum-secrets
+                  key: MYSQL_ROOT_PASSWORD
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: sql
+              mountPath: /flyway/sql
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 512Mi }
+      volumes:
+        - name: sql
+          configMap:
+            name: flyway-migrations
+        - name: tmp
+          emptyDir: {}
