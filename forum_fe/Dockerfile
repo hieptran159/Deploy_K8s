@@ -1,4 +1,4 @@
-FROM node:20-alpine AS build-stage
+FROM node:25-alpine AS build-stage
 WORKDIR /app
 
 # URL công khai (trình duyệt gọi tới) — có thể override qua build.args trong compose
