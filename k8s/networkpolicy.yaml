@@ -1,0 +1,85 @@
+# Khoá lưu lượng ĐẾN (ingress) trong namespace forum. Chỉ mở đúng đường cần thiết.
+# EGRESS để mở (không giới hạn) — tránh làm hỏng DNS / gọi SendGrid.
+#
+# YÊU CẦU: CNI của cụm phải thực thi NetworkPolicy (Calico / Cilium / Antrea / Weave).
+# Flannel thuần KHÔNG thực thi -> các policy này bị bỏ qua (không hại, nhưng vô tác dụng).
+#
+# Kiểm tra nhanh sau khi apply:
+#   kubectl -n forum run np-test --rm -it --image=busybox --restart=Never -- \
+#     sh -c 'nc -zv -w3 mysql 3306'      # PHẢI timeout/*refused* (pod lạ không vào được MySQL)
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  labels:
+    app.kubernetes.io/part-of: forum
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  # không có ingress rule -> chặn hết (trừ những gì policy khác mở thêm)
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-frontend-from-ingress
+  labels:
+    app.kubernetes.io/part-of: forum
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: frontend
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-from-ingress
+  labels:
+    app.kubernetes.io/part-of: forum
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: backend
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8081
+        - protocol: TCP
+          port: 8082
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mysql-from-backend-and-backup
+  labels:
+    app.kubernetes.io/part-of: forum
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: database
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: backend
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: database-backup
+      ports:
+        - protocol: TCP
+          port: 3306

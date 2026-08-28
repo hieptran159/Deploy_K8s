@@ -1,0 +1,35 @@
+# Server block cho FE khi chạy trên K8s: nghe cổng 8080 (không cần quyền root để bind
+# < 1024) -> pod chạy non-root. Nội dung giống forum_fe/nginx.conf, chỉ đổi listen 80 -> 8080.
+# Mount đè lên /etc/nginx/conf.d/default.conf (file baked trong image). KHÔNG ảnh hưởng
+# docker-compose (compose vẫn dùng file trong image, cổng 80).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-nginx
+  labels:
+    app.kubernetes.io/part-of: forum
+    app.kubernetes.io/component: frontend
+data:
+  default.conf: |
+    server {
+        listen 8080;
+        server_name _;
+
+        root /usr/share/nginx/html;
+        index index.html;
+
+        # SPA: mọi route không phải file tĩnh đều trả index.html
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+
+        location ~* \.(?:js|css|png|jpg|jpeg|gif|ico|svg|woff2?|ttf|eot)$ {
+            expires 7d;
+            add_header Cache-Control "public";
+            try_files $uri =404;
+        }
+
+        gzip on;
+        gzip_types text/plain text/css application/javascript application/json image/svg+xml;
+        gzip_min_length 1024;
+    }

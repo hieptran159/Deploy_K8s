@@ -1,6 +1,7 @@
 # Backend Spring Boot: REST :8081 + Socket.IO :8082.
 # 1 replica cố định — rate limiter và netty-socketio giữ state trong RAM (single-instance),
 # và PVC uploads là ReadWriteOnce. strategy Recreate để pod cũ nhả PVC trước khi tạo pod mới.
+# Chạy NON-ROOT (uid 1000), rootfs chỉ-đọc; ghi tạm vào emptyDir /tmp, ảnh vào PVC.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,10 +22,18 @@ spec:
         app.kubernetes.io/part-of: forum
         app.kubernetes.io/component: backend
     spec:
-      # Bỏ dòng này nếu package GHCR để public (không cần secret). Secret tạo ở bước
-      # bootstrap:  kubectl -n forum create secret docker-registry ghcr ...
+      priorityClassName: forum-high
+      # Bỏ dòng imagePullSecrets nếu package GHCR để public. Secret tạo ở bước bootstrap:
+      #   kubectl -n forum create secret docker-registry ghcr ...
       imagePullSecrets:
         - name: ghcr
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         # Chờ MySQL mở cổng trước khi backend khởi động (tránh vòng crash lúc rollout).
         - name: wait-for-mysql
@@ -33,6 +42,17 @@ spec:
             - sh
             - -c
             - 'until nc -z mysql 3306; do echo "waiting for mysql:3306..."; sleep 2; done'
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
       containers:
         - name: backend
           image: forum-backend:latest
@@ -42,6 +62,11 @@ spec:
               containerPort: 8081
             - name: socket
               containerPort: 8082
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           envFrom:
             - configMapRef:
                 name: backend-config
@@ -71,6 +96,8 @@ spec:
           volumeMounts:
             - name: uploads
               mountPath: /app/uploads
+            - name: tmp
+              mountPath: /tmp
           readinessProbe:
             httpGet:
               path: /api-docs
@@ -90,8 +117,11 @@ spec:
               cpu: 500m
               memory: 1Gi
             limits:
+              cpu: "2"
               memory: 1536Mi
       volumes:
         - name: uploads
           persistentVolumeClaim:
             claimName: backend-uploads
+        - name: tmp
+          emptyDir: {}

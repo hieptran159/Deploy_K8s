@@ -1,0 +1,12 @@
+# Ưu tiên lịch cho tầng dữ liệu + backend: khi node thiếu tài nguyên, kube-scheduler
+# evict pod priority thấp hơn trước, giữ mysql/backend chạy. Cluster-scoped.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: forum-high
+  labels:
+    app.kubernetes.io/part-of: forum
+value: 100000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "Forum data plane (mysql) và backend — ưu tiên hơn workload thường."

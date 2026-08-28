@@ -24,12 +24,26 @@ spec:
         app.kubernetes.io/component: database
     spec:
       terminationGracePeriodSeconds: 60
+      priorityClassName: forum-high
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999           # user "mysql" trong image mysql:8.0
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: mysql
           image: mysql:8.0
           args:
             - --character-set-server=utf8mb4
             - --collation-server=utf8mb4_0900_ai_ci
+          # readOnlyRootFilesystem CỐ Ý để mặc định (false): mysqld ghi socket
+          # /var/run/mysqld, /tmp, /var/lib/mysql-files — bật RO rất dễ vỡ tầng dữ liệu.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: mysql
               containerPort: 3306

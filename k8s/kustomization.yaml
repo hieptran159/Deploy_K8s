@@ -6,6 +6,8 @@ namespace: forum
 
 resources:
   - namespace.yaml
+  - priorityclass.yaml
+  - networkpolicy.yaml
   - mysql/service.yaml
   - mysql/statefulset.yaml
   - mysql/backup-pvc.yaml
@@ -14,6 +16,7 @@ resources:
   - backend/pvc-uploads.yaml
   - backend/deployment.yaml
   - backend/service.yaml
+  - frontend/nginx-config.yaml
   - frontend/deployment.yaml
   - frontend/service.yaml
   - frontend/pdb.yaml

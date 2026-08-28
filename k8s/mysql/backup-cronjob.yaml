@@ -1,6 +1,9 @@
 # mysqldump định kỳ -> PVC mysql-backup, giữ lại 14 bản gần nhất.
-# Chạy tay 1 lần:  kubectl -n forum create job --from=cronjob/mysql-backup mysql-backup-now
-# Xem file:        kubectl -n forum exec deploy/backend -- ls -lh /mnt   (không dùng được — xem README, mount tạm 1 pod)
+# Chạy tay 1 lần:  kubectl -n forum create job --from=cronjob/mysql-backup backup-now
+# Xem file: mount PVC mysql-backup vào pod tạm — kubectl -n forum apply -f k8s/backup-shell.yaml
+#
+# LƯU Ý: backup này nằm TRONG CÙNG cụm. Mất cụm/mất Longhorn = mất luôn backup.
+# Đẩy off-site: xem k8s/mysql/backup-offsite.example.yaml (mc mirror -> S3/MinIO).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -18,6 +21,7 @@ spec:
     spec:
       backoffLimit: 2
       activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 172800     # tự xoá Job sau 2 ngày
       template:
         metadata:
           labels:
@@ -25,9 +29,21 @@ spec:
             app.kubernetes.io/component: database-backup
         spec:
           restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            runAsGroup: 999
+            fsGroup: 999
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: dump
               image: mysql:8.0
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
               env:
                 - name: MYSQL_PWD
                   valueFrom:
@@ -45,13 +61,22 @@ spec:
                   mysqldump -h mysql -uroot \
                     --single-transaction --routines --triggers --no-tablespaces \
                     socialapp | gzip > "$OUT"
-                  echo "Done: $(ls -lh "$OUT")"
+                  SZ=$(stat -c %s "$OUT")
+                  echo "Done: $(ls -lh "$OUT")  ($SZ bytes)"
+                  # Kiểm tra dump không rỗng (gzip rỗng ~20 byte) -> fail Job nếu hỏng
+                  if [ "$SZ" -lt 1000 ]; then
+                    echo "LỖI: dump quá nhỏ ($SZ bytes) — có thể hỏng"; rm -f "$OUT"; exit 1
+                  fi
+                  # Kiểm tra gzip toàn vẹn
+                  gzip -t "$OUT"
                   # Dọn: chỉ giữ 14 file mới nhất
                   ls -1t /backup/socialapp-*.sql.gz | tail -n +15 | xargs -r rm -f
                   echo "Còn lại:"; ls -1t /backup/socialapp-*.sql.gz
               volumeMounts:
                 - name: backup
                   mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
               resources:
                 requests:
                   cpu: 100m
@@ -62,3 +87,5 @@ spec:
             - name: backup
               persistentVolumeClaim:
                 claimName: mysql-backup
+            - name: tmp
+              emptyDir: {}

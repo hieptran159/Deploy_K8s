@@ -2,6 +2,8 @@
 # LƯU Ý: VITE_API_URL / VITE_SOCKET_URL được "nướng" vào image lúc BUILD, không đọc
 # được lúc chạy. Đổi hostname API/WS => build lại image (xem k8s/README.md).
 # Stateless -> 2 replica, rải trên 2 worker khác nhau (podAntiAffinity) để chịu lỗi node.
+# Chạy NON-ROOT: nghe cổng 8080 qua ConfigMap frontend-nginx, rootfs chỉ-đọc, ghi tạm
+# vào emptyDir. Service vẫn expose cổng 80 (targetPort 8080) nên Ingress không đổi.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,6 +24,13 @@ spec:
     spec:
       imagePullSecrets:
         - name: ghcr
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101            # user "nginx" trong image nginx:stable-alpine
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -31,13 +40,47 @@ spec:
                 labelSelector:
                   matchLabels:
                     app.kubernetes.io/component: frontend
+      initContainers:
+        # rootfs chỉ-đọc + emptyDir đè /var/cache/nginx -> tạo sẵn các thư mục temp nginx cần.
+        - name: prep-cache
+          image: forum-frontend:latest
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c", "mkdir -p /var/cache/nginx/client_temp /var/cache/nginx/proxy_temp /var/cache/nginx/fastcgi_temp /var/cache/nginx/uwsgi_temp /var/cache/nginx/scgi_temp"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
       containers:
         - name: frontend
           image: forum-frontend:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
-              containerPort: 80
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
           readinessProbe:
             httpGet:
               path: /
@@ -55,4 +98,13 @@ spec:
               cpu: 25m
               memory: 32Mi
             limits:
+              cpu: 200m
               memory: 128Mi
+      volumes:
+        - name: nginx-conf
+          configMap:
+            name: frontend-nginx
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
