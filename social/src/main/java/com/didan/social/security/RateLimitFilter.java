@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.stereotype.Component;
@@ -13,14 +14,15 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Chặn dội request (brute-force mật khẩu, spam gửi OTP) ở các route công khai /auth/**.
- * Bộ đếm cửa sổ cố định, lưu trong bộ nhớ (backend chạy 1 instance). Khóa theo IP client.
- * Vượt ngưỡng -> HTTP 429 + header Retry-After, body giữ đúng dạng ResponseData.
+ * Bộ đếm cửa sổ cố định, khóa theo IP client. Vượt ngưỡng -> HTTP 429 + header Retry-After,
+ * body giữ đúng dạng ResponseData.
+ *
+ * Việc ĐẾM được uỷ cho {@link RateLimitStore}: mặc định {@link InMemoryRateLimitStore}
+ * (1 instance); đặt {@code app.ratelimit.backend=redis} để đếm chung trên Redis khi backend
+ * chạy nhiều instance.
  */
 @Component
 public class RateLimitFilter extends OncePerRequestFilter implements Ordered {
@@ -45,8 +47,13 @@ public class RateLimitFilter extends OncePerRequestFilter implements Ordered {
     // (nginx / Cloudflare). Nếu backend lộ trực tiếp, để false -> dùng IP TCP thật (không giả được).
     @Value("${app.ratelimit.trust-forwarded:false}") private boolean trustForwarded;
 
-    private final ConcurrentHashMap<String, Window> buckets = new ConcurrentHashMap<>();
-    private final AtomicInteger sinceSweep = new AtomicInteger();
+    // Mặc định in-memory; Spring ghi đè bằng bean được chọn qua app.ratelimit.backend.
+    private RateLimitStore store = new InMemoryRateLimitStore();
+
+    @Autowired(required = false)
+    public void setStore(RateLimitStore store) {
+        if (store != null) this.store = store;
+    }
 
     @Override
     public int getOrder() {
@@ -81,30 +88,12 @@ public class RateLimitFilter extends OncePerRequestFilter implements Ordered {
             bucket = "default"; limit = defaultLimit; windowSec = defaultWindow;
         }
 
-        String key = bucket + "|" + clientIp(request);
-        long windowMs = windowSec * 1000L;
-        long now = System.currentTimeMillis();
+        String ip = clientIp(request);
+        long retryAfterSec = store.checkAndIncrement(bucket + "|" + ip, limit, windowSec);
 
-        Window w = buckets.computeIfAbsent(key, k -> new Window(now));
-        long retryAfterMs;
-        synchronized (w) {
-            if (now - w.start >= windowMs) {
-                w.start = now;
-                w.count.set(0);
-            }
-            long c = w.count.incrementAndGet();
-            if (c > limit) {
-                retryAfterMs = windowMs - (now - w.start);
-            } else {
-                retryAfterMs = -1;
-            }
-        }
-
-        maybeSweep(now);
-
-        if (retryAfterMs >= 0) {
-            long retryAfterSec = Math.max(1, (retryAfterMs + 999) / 1000);
-            logger.warn("Rate limit {} vượt ngưỡng ({}), IP {} - chặn {}s", bucket, limit, clientIp(request), retryAfterSec);
+        if (retryAfterSec >= 0) {
+            retryAfterSec = Math.max(1, retryAfterSec);
+            logger.warn("Rate limit {} vượt ngưỡng ({}), IP {} - chặn {}s", bucket, limit, ip, retryAfterSec);
             response.setStatus(429);
             response.setHeader("Retry-After", String.valueOf(retryAfterSec));
             response.setContentType("application/json");
@@ -115,14 +104,6 @@ public class RateLimitFilter extends OncePerRequestFilter implements Ordered {
             return;
         }
         chain.doFilter(request, response);
-    }
-
-    private void maybeSweep(long now) {
-        if (sinceSweep.incrementAndGet() < 500) return;
-        sinceSweep.set(0);
-        long maxWindow = Math.max(defaultWindow, Math.max(signinWindow, Math.max(signupWindow,
-                Math.max(otpSendWindow, otpCheckWindow)))) * 1000L;
-        buckets.entrySet().removeIf(e -> now - e.getValue().start > maxWindow);
     }
 
     private String clientIp(HttpServletRequest request) {
@@ -142,11 +123,5 @@ public class RateLimitFilter extends OncePerRequestFilter implements Ordered {
         }
         // Mặc định: IP TCP thật, không thể giả bằng header
         return request.getRemoteAddr();
-    }
-
-    private static final class Window {
-        volatile long start;
-        final AtomicLong count = new AtomicLong();
-        Window(long start) { this.start = start; }
     }
 }

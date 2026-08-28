@@ -57,23 +57,15 @@ public class SocketService { // Khai báo một service để xử lý logic
         this.messageCrypto = messageCrypto;
     }
 
-    public void sendSocketMessage(String conversationId, String eventName, SocketIOClient senderClient, MessageDTO message){ // Hàm gửi tin nhắn qua socket cho tất cả client trong phòng
-        for (
-                SocketIOClient client : senderClient.getNamespace().getRoomOperations(conversationId).getClients() // Lấy ra tất cả client trong phòng
-        ) {
-            if(!client.getSessionId().toString().equals(senderClient.getSessionId().toString())){ // Nếu client không phải là người gửi
-                client.sendEvent(eventName, message); // Gửi tin nhắn qua socket cho client
-            }
-        }
+    public void sendSocketMessage(String conversationId, String eventName, SocketIOClient senderClient, MessageDTO message){ // Gửi tin nhắn tới mọi client trong phòng, trừ người gửi
+        // sendEvent(event, excludedClient, data): với store "redisson" còn publish sang các instance khác;
+        // với store "memory" chỉ lặp client cục bộ (như bản cũ).
+        senderClient.getNamespace().getRoomOperations(conversationId).sendEvent(eventName, senderClient, message);
     }
 
     // Phát 1 sự kiện bất kỳ (typing/seen...) tới mọi client trong phòng trừ người gửi
     public void broadcastExcept(String conversationId, String eventName, Object payload, SocketIOClient senderClient){
-        for (SocketIOClient client : senderClient.getNamespace().getRoomOperations(conversationId).getClients()) {
-            if (!client.getSessionId().toString().equals(senderClient.getSessionId().toString())) {
-                client.sendEvent(eventName, payload);
-            }
-        }
+        senderClient.getNamespace().getRoomOperations(conversationId).sendEvent(eventName, senderClient, payload);
     }
 
     public MessageDTO saveMessage(String userId, String conversationId, String eventName, SocketIOClient senderClient, SendMessageRequest sendMessageRequest) throws Exception{ // Hàm lưu tin nhắn vào database và gửi lại tin nhắn đó cho tất cả client khác trong phòng

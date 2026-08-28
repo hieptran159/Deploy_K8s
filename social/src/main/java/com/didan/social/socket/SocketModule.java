@@ -25,16 +25,17 @@ public class SocketModule {
     private final SocketService socketService; // Khai báo một service để xử lý logic
     private final JwtUtils jwtUtils;
     private final com.didan.social.service.FollowService followService;
-    // userId -> mốc thời gian nhận heartbeat gần nhất (còn khoá = đang online)
-    private final java.util.concurrent.ConcurrentHashMap<String, Long> lastSeen = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final long ONLINE_TTL_MS = 45_000L;
+    // Online/offline: uỷ cho PresenceRegistry (RAM khi 1 instance, Redis khi nhiều instance)
+    private final PresenceRegistry presence;
     @Autowired
     public SocketModule(SocketIOServer server, SocketService socketService, JwtUtils jwtUtils,
-                        com.didan.social.service.FollowService followService){ // Inject server socket và service vào
+                        com.didan.social.service.FollowService followService,
+                        PresenceRegistry presence){ // Inject server socket và service vào
         this.jwtUtils = jwtUtils;
         this.server = server; // Gán server socket
         this.socketService = socketService; // Gán service
         this.followService = followService;
+        this.presence = presence;
         server.addConnectListener(onConnected()); // Thêm listener khi có client kết nối
         server.addDisconnectListener(onDisconnected()); // Thêm listener khi có client ngắt kết nối
         server.addEventListener("send_message", SendMessageRequest.class, onChatReceived()); // Thêm listener khi có client gửi tin nhắn, với tên sự kiện là send_message và kiểu dữ liệu là Chat
@@ -57,8 +58,7 @@ public class SocketModule {
     }
 
     private boolean isOnline(String userId){
-        Long ts = lastSeen.get(userId);
-        return ts != null && System.currentTimeMillis() - ts <= ONLINE_TTL_MS;
+        return presence.isOnline(userId);
     }
 
     private void notifyFriends(String userId, boolean online){
@@ -74,14 +74,12 @@ public class SocketModule {
     // đánh dấu user online (từ connect hoặc heartbeat); nếu vừa chuyển sang online -> báo bạn bè
     private void markOnline(String userId){
         if (userId == null) return;
-        boolean wasOnline = isOnline(userId);
-        lastSeen.put(userId, System.currentTimeMillis());
-        if (!wasOnline) notifyFriends(userId, true);
+        if (presence.markOnline(userId)) notifyFriends(userId, true);
     }
 
     private void markOffline(String userId){
         if (userId == null) return;
-        if (lastSeen.remove(userId) != null) {
+        if (presence.markOffline(userId)) {
             logger.info(String.format("presence off: userId[%s]", userId));
             notifyFriends(userId, false);
         }
@@ -89,9 +87,9 @@ public class SocketModule {
 
     // dọn những user quá hạn heartbeat (đóng tab/mất mạng mà không kịp "bye")
     private void sweepStale(){
-        long now = System.currentTimeMillis();
-        for (Map.Entry<String, Long> e : lastSeen.entrySet()) {
-            if (now - e.getValue() > ONLINE_TTL_MS) markOffline(e.getKey());
+        for (String userId : presence.reapExpired()) {
+            logger.info(String.format("presence off (hết hạn heartbeat): userId[%s]", userId));
+            notifyFriends(userId, false);
         }
     }
 

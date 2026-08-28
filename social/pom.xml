@@ -152,6 +152,22 @@
 			<artifactId>spring-boot-devtools</artifactId>
 			<optional>true</optional>
 		</dependency>
+		<!-- Actuator: health/liveness/readiness probes + metrics Prometheus (cổng quản trị riêng 8090) -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<!-- Redisson: store chia sẻ cho netty-socketio khi chạy nhiều instance (bật qua app.socket.store=redisson) -->
+		<dependency>
+			<groupId>org.redisson</groupId>
+			<artifactId>redisson</artifactId>
+			<version>3.27.2</version>
+		</dependency>
 	</dependencies>
 	<build>
 		<plugins>
