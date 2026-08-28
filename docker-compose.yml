@@ -1,0 +1,114 @@
+# Đóng gói toàn bộ diễn đàn: 1 lệnh là chạy được ở bất kỳ máy nào có Docker
+#   docker compose up -d --build
+#
+# Cổng mặc định (đổi trong file .env nếu cần):
+#   Frontend  -> http://localhost         (FRONTEND_PORT=80)
+#   Backend   -> http://localhost:8081    (BACKEND_PORT=8081)
+#   Socket.IO -> http://localhost:8082    (SOCKET_PORT=8082)
+#   MySQL     -> localhost:3307           (DB_PORT=3307, trong container là 3306)
+#
+# Khi deploy lên máy khác có tên miền/công IP riêng, đặt trong .env:
+#   PUBLIC_API_URL=http://<host>:8081
+#   PUBLIC_SOCKET_URL=http://<host>:8082
+# rồi build lại frontend:  docker compose up -d --build frontend
+
+services:
+  db:
+    image: mysql:8.0
+    container_name: forum-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-tranhiep12345}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-socialapp}
+    ports:
+      - "${DB_PORT:-3307}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # Chạy 1 lần khi volume còn trống -> import schema + dữ liệu mẫu.
+      # Thay bằng bản dump của bạn để chuyển hạ tầng (xem scripts/db-import.sh).
+      - ./social/db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    networks:
+      - app-network
+
+  backend:
+    build:
+      context: ./social
+    container_name: forum-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: db
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-socialapp}
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-tranhiep12345}
+      SERVER_PORT: 8081
+      SOCKET_SERVER_PORT: 8082
+      SOCKET_SERVER_HOST: 0.0.0.0
+      JWT_SECRET: ${JWT_SECRET:-wyD7j04/rzm+8EABKgQTPO9cFojZI2Q2xRPycfhHtZc=}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      SENDGRID_FROM_EMAIL: ${SENDGRID_FROM_EMAIL:-no-reply@hipe.id.vn}
+      SENDGRID_FROM_NAME: ${SENDGRID_FROM_NAME:-HIPDN-EA Forum}
+      # CORS: danh sách origin FE được phép (cách nhau dấu phẩy). "*" = mọi nơi (mặc định).
+      # Deploy thật nên đặt cụ thể, vd: https://app.example.com
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-*}
+      # Mã hoá nội dung tin nhắn khi lưu DB. Base64 của 32 byte (openssl rand -base64 32). Trống = không mã hoá.
+      MESSAGE_CRYPTO_KEY: ${MESSAGE_CRYPTO_KEY:-}
+      # Giới hạn tần suất /auth/** (có mặc định hợp lý; chỉ set khi cần đổi)
+      RATELIMIT_ENABLED: ${RATELIMIT_ENABLED:-true}
+      RATELIMIT_SIGNIN: ${RATELIMIT_SIGNIN:-20}
+      RATELIMIT_SIGNUP: ${RATELIMIT_SIGNUP:-6}
+      RATELIMIT_OTP_SEND: ${RATELIMIT_OTP_SEND:-5}
+      RATELIMIT_OTP_CHECK: ${RATELIMIT_OTP_CHECK:-20}
+      # Chỉ true khi có nginx/Cloudflare tin cậy đặt X-Forwarded-For. Backend lộ trực tiếp -> để false.
+      RATELIMIT_TRUST_FORWARDED: ${RATELIMIT_TRUST_FORWARDED:-false}
+      # Ảnh upload: chặn kích thước + tự thu nhỏ/nén (có mặc định)
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-10485760}
+      UPLOAD_MULTIPART_MAX: ${UPLOAD_MULTIPART_MAX:-12MB}
+      UPLOAD_MAX_DIMENSION: ${UPLOAD_MAX_DIMENSION:-1600}
+      UPLOAD_JPEG_QUALITY: ${UPLOAD_JPEG_QUALITY:-0.82}
+      # Tự ẩn bài khi đạt số báo cáo OPEN này (0 = tắt)
+      MOD_POST_AUTOHIDE: ${MOD_POST_AUTOHIDE:-3}
+      # Schema: Flyway chạy migration (db/migration) trước Hibernate. JPA_DDL_AUTO là
+      # lưới an toàn cho DB cũ còn lệch entity; đổi 'validate' rồi 'none' sau khi baseline khớp.
+      FLYWAY_ENABLED: ${FLYWAY_ENABLED:-true}
+      JPA_DDL_AUTO: ${JPA_DDL_AUTO:-update}
+    ports:
+      - "${BACKEND_PORT:-8081}:8081"
+      - "${SOCKET_PORT:-8082}:8082"
+    volumes:
+      # Ảnh người dùng upload -> giữ lại qua các lần build/redeploy
+      - uploads:/app/uploads
+    networks:
+      - app-network
+
+  frontend:
+    build:
+      context: ./forum_fe
+      args:
+        VITE_API_URL: ${PUBLIC_API_URL:-http://localhost:8081}
+        VITE_SOCKET_URL: ${PUBLIC_SOCKET_URL:-http://localhost:8082}
+    container_name: forum-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  mysql-data:
+  uploads:
